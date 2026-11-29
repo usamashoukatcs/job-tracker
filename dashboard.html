@@ -1694,6 +1694,11 @@ body[data-theme="dark"] #themePickerLabel { color:#64748b; }
       <input id="followupTo" style="width:100%;padding:8px 12px;border:1.5px solid #e2e8f0;border-radius:8px;font-size:13px;margin-top:6px" placeholder="recruiter@company.com">
       <label class="draft-label">Draft Email</label>
       <textarea class="draft-area" id="followupDraft"></textarea>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;font-size:11px;color:#94a3b8">
+        <span id="draftTemplateNote">Using the built-in draft.</span>
+        <button class="btn btn-ghost" id="saveTemplateBtn" style="padding:3px 8px;font-size:11px" title="Use this text for every future draft of this kind. The company, role, recruiter's name and days are swapped for placeholders.">💾 Save as my template</button>
+        <button class="btn btn-ghost" id="resetTemplateBtn" style="padding:3px 8px;font-size:11px;display:none">↺ Back to built-in</button>
+      </div>
       <div style="margin-top:14px;display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
         <button class="btn btn-ghost" id="cancelFollowupBtn">Cancel</button>
         <button class="btn btn-primary" id="copyDraftBtn">📋 Copy to Clipboard</button>

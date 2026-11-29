@@ -503,6 +503,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         reply({ notes: r.companyNotes || {} });
         break;
       }
+      case 'GET_EMAIL_TEMPLATES': {
+        const r = await chrome.storage.local.get('emailTemplates');
+        reply({ templates: r.emailTemplates || {} });
+        break;
+      }
+      case 'SAVE_EMAIL_TEMPLATE': {
+        const r = await chrome.storage.local.get('emailTemplates');
+        const templates = r.emailTemplates || {};
+        if (msg.text) templates[msg.mode] = msg.text;
+        else delete templates[msg.mode];
+        await chrome.storage.local.set({ emailTemplates: templates });
+        reply({ ok: true });
+        break;
+      }
       case 'SAVE_COMPANY_NOTE': {
         const r = await chrome.storage.local.get('companyNotes');
         const notes = r.companyNotes || {};

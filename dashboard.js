@@ -13,6 +13,7 @@ let currentColorFilter = null;
 let currentWorkTypeFilter = '';
 let followupJobId = null;
 let followupMode  = 'followup';
+let emailTemplates = {};
 let viewMode = 'list';
 let trackerSort = 'date-desc';
 const selectedIds = new Set();
@@ -234,7 +235,9 @@ function exportCsv(jobsToExport) {
 async function exportJson() {
   const res = await send('GET_COMPANY_NOTES');
   const companyNotes = res?.notes || {};
-  const json = JSON.stringify(Object.keys(companyNotes).length ? { jobs: allJobs, companyNotes } : allJobs, null, 2);
+  const templates = (await send('GET_EMAIL_TEMPLATES'))?.templates || {};
+  const extras = Object.keys(companyNotes).length || Object.keys(templates).length;
+  const json = JSON.stringify(extras ? { jobs: allJobs, companyNotes, emailTemplates: templates } : allJobs, null, 2);
   const blob = new Blob([json], { type: 'application/json' });
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement('a');
@@ -247,10 +250,11 @@ async function exportJson() {
 
 async function restoreJson(file) {
   const text = await file.text();
-  let jobs, companyNotes = null;
+  let jobs, companyNotes = null, templates = null;
   try { jobs = JSON.parse(text); } catch { showToast('Invalid JSON file.', 'error'); return; }
   if (jobs && !Array.isArray(jobs) && Array.isArray(jobs.jobs)) {
     companyNotes = jobs.companyNotes || null;
+    templates = jobs.emailTemplates || null;
     jobs = jobs.jobs;
   }
   if (!Array.isArray(jobs) || !jobs.length) { showToast('File contains no jobs.', 'error'); return; }
@@ -268,6 +272,11 @@ async function restoreJson(file) {
     const existing = (await send('GET_COMPANY_NOTES'))?.notes || {};
     for (const [key, note] of Object.entries(companyNotes)) {
       if (replace || !existing[key]) await send('SAVE_COMPANY_NOTE', { key, text: note.text });
+    }
+  }
+  if (templates) {
+    for (const [mode, text] of Object.entries(templates)) {
+      if (replace || !emailTemplates[mode]) await send('SAVE_EMAIL_TEMPLATE', { mode, text });
     }
   }
   await reload();
@@ -2043,6 +2052,77 @@ async function saveJob() {
 
 // ── Follow-up ────────────────────────────────────────────────────────────────
 
+// Placeholders available in saved email templates.
+function templateValues(j) {
+  const name = (j.recruiterName || '').trim();
+  return {
+    firstName: name.split(/\s+/)[0] || '',
+    title: j.title || '',
+    company: j.company || '',
+    days: String(daysSince(j.appliedDate)),
+    round: (lastInterviewRound(j)?.type || '').toLowerCase(),
+  };
+}
+
+function fillTemplate(text, j) {
+  const v = templateValues(j);
+  return text
+    .replace(/\{(\w+)\}/g, (m, k) => k in v ? v[k] : m)
+    .replace(/^Hi ,/m, 'Hi,');
+}
+
+// Turn a draft written for one job back into a reusable template by
+// swapping that job's details for placeholders.
+function toTemplate(text, j) {
+  const v = templateValues(j);
+  const pairs = [['company', v.company], ['title', v.title], ['firstName', v.firstName], ['round', v.round]]
+    .filter(([, val]) => val && val.length >= 2)
+    .sort((a, b) => b[1].length - a[1].length);
+  let out = text;
+  for (const [key, val] of pairs) {
+    out = out.split(val).join(`{${key}}`);
+  }
+  if (v.days) out = out.replace(new RegExp(`\\b${v.days} days\\b`, 'g'), '{days} days');
+  return out;
+}
+
+// Show the draft for the current mode: the saved template if there is one,
+// otherwise the built-in text.
+function setDraft(j, builtIn) {
+  const tpl = emailTemplates[followupMode];
+  document.getElementById('followupDraft').value = tpl ? fillTemplate(tpl, j) : builtIn;
+  document.getElementById('draftTemplateNote').textContent = tpl
+    ? 'Using your saved template.'
+    : 'Using the built-in draft. Placeholders: {firstName} {title} {company} {days} {round}';
+  document.getElementById('resetTemplateBtn').style.display = tpl ? '' : 'none';
+}
+
+async function saveDraftAsTemplate() {
+  const j = allJobs.find(x => x.id === followupJobId);
+  if (!j) return;
+  const tpl = toTemplate(document.getElementById('followupDraft').value, j);
+  await send('SAVE_EMAIL_TEMPLATE', { mode: followupMode, text: tpl });
+  emailTemplates[followupMode] = tpl;
+  setDraft(j, '');
+  showToast('Template saved — used for every new draft of this kind', 'success');
+}
+
+async function resetDraftTemplate() {
+  const j = allJobs.find(x => x.id === followupJobId);
+  await send('SAVE_EMAIL_TEMPLATE', { mode: followupMode, text: '' });
+  delete emailTemplates[followupMode];
+  if (!j) return;
+  const builtIn = followupMode === 'thanks' ? buildThankYouDraft(j)
+    : followupMode === 'feedback' ? buildFeedbackDraft(j)
+    : buildFollowupDraft(j);
+  setDraft(j, builtIn);
+}
+
+function buildFollowupDraft(j) {
+  const d = daysSince(j.appliedDate);
+  return `Hi,\n\nI wanted to follow up on my application for the ${j.title} position that I submitted ${d} days ago.\n\nI'm still very interested in this role and would love the opportunity to discuss how my background could be a good fit for your team.\n\nPlease let me know if there's any additional information I can provide or if you'd like to schedule a time to connect.\n\nThank you for your time.\n\nBest regards`;
+}
+
 function openFollowupModal(jobId) {
   const j = allJobs.find(j => j.id === jobId);
   if (!j) return;
@@ -2054,10 +2134,7 @@ function openFollowupModal(jobId) {
   document.getElementById('followupJobName').textContent = `${j.title} at ${j.company}`;
   document.getElementById('followupTo').value = j.contactEmail || '';
 
-  const d     = daysSince(j.appliedDate);
-  const draft = `Hi,\n\nI wanted to follow up on my application for the ${j.title} position that I submitted ${d} days ago.\n\nI'm still very interested in this role and would love the opportunity to discuss how my background could be a good fit for your team.\n\nPlease let me know if there's any additional information I can provide or if you'd like to schedule a time to connect.\n\nThank you for your time.\n\nBest regards`;
-
-  document.getElementById('followupDraft').value = draft;
+  setDraft(j, buildFollowupDraft(j));
   document.getElementById('followupModal').style.display = 'flex';
 }
 
@@ -2100,7 +2177,7 @@ function openFeedbackModal(jobId) {
   document.getElementById('followupKind').textContent = 'feedback request';
   document.getElementById('followupJobName').textContent = `${j.title} at ${j.company}`;
   document.getElementById('followupTo').value = j.contactEmail || '';
-  document.getElementById('followupDraft').value = buildFeedbackDraft(j);
+  setDraft(j, buildFeedbackDraft(j));
   document.getElementById('followupModal').style.display = 'flex';
 }
 
@@ -2113,7 +2190,7 @@ function openThankYouModal(jobId) {
   document.getElementById('followupKind').textContent = 'thank-you note';
   document.getElementById('followupJobName').textContent = `${j.title} at ${j.company}`;
   document.getElementById('followupTo').value = j.contactEmail || '';
-  document.getElementById('followupDraft').value = buildThankYouDraft(j);
+  setDraft(j, buildThankYouDraft(j));
   document.getElementById('followupModal').style.display = 'flex';
 }
 
@@ -2153,10 +2230,12 @@ async function markFollowupSent() {
 // ── Reload ───────────────────────────────────────────────────────────────────
 
 async function reload() {
-  const [jobsRes, settingsRes] = await Promise.all([
+  const [jobsRes, settingsRes, templatesRes] = await Promise.all([
     send('GET_JOBS'),
-    send('GET_SETTINGS')
+    send('GET_SETTINGS'),
+    send('GET_EMAIL_TEMPLATES')
   ]);
+  emailTemplates = templatesRes?.templates || {};
   allJobs  = jobsRes?.jobs || [];
   settings = settingsRes?.settings || {};
   renderStats();
@@ -2650,6 +2729,8 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('copyDraftBtn').addEventListener('click', copyDraft);
   document.getElementById('openMailtoBtn').addEventListener('click', openMailto);
   document.getElementById('markSentBtn').addEventListener('click', markFollowupSent);
+  document.getElementById('saveTemplateBtn').addEventListener('click', saveDraftAsTemplate);
+  document.getElementById('resetTemplateBtn').addEventListener('click', resetDraftTemplate);
   document.getElementById('followupModal').addEventListener('click', e => {
     if (e.target === document.getElementById('followupModal')) closeFollowupModal();
   });
