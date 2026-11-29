@@ -630,6 +630,36 @@ function pipelineForecast(jobs, now = Date.now(), settleDays = 14) {
   };
 }
 
+// Groups free-text locations: anything mentioning remote is "Remote",
+// otherwise the last comma part ("Berlin, Germany" → "Germany").
+function locationGroup(loc) {
+  const l = (loc || '').trim();
+  if (!l) return '';
+  if (/remote|anywhere|worldwide/i.test(l)) return 'Remote';
+  const last = l.split(/[,/|·]| - /).map(x => x.trim()).filter(Boolean).pop() || l;
+  return last.split(/\s+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+
+// Interview rate per group, for groups with at least `minApps` applications.
+function interviewRateBy(jobs, keyOf, minApps = 2) {
+  const status = j => j.status === 'archived' && j.archivedFrom ? j.archivedFrom : j.status;
+  const reached = j => ['interview', 'offer'].includes(status(j)) || !!j.interviewDate ||
+    (j.events || []).some(e => ['interview', 'round', 'offer'].includes(e.type));
+  const map = new Map();
+  for (const j of jobs) {
+    const k = keyOf(j);
+    if (!k) continue;
+    const g = map.get(k) || { key: k, total: 0, interviewed: 0 };
+    g.total++;
+    if (reached(j)) g.interviewed++;
+    map.set(k, g);
+  }
+  return [...map.values()]
+    .filter(g => g.total >= minApps)
+    .map(g => ({ ...g, rate: Math.round(g.interviewed / g.total * 100) }))
+    .sort((a, b) => b.rate - a.rate || b.total - a.total);
+}
+
 function buildWeeklyRecap(jobs, now = Date.now()) {
   const weekAgo = now - 7 * 86400000;
   const weekAhead = now + 7 * 86400000;
@@ -4165,6 +4195,22 @@ function renderAnalytics() {
         <div style="font-size:10px;color:#94a3b8;margin:-8px 0 10px 86px">${e.total} app${e.total !== 1 ? 's' : ''} · ${e.interviewed} interview${e.interviewed !== 1 ? 's' : ''}${e.offered ? ` · ${e.offered} offer${e.offered !== 1 ? 's' : ''}` : ''}</div>`)
       .join('')
     : '<div style="font-size:12px;color:#94a3b8">Add a resume version to your jobs to see performance data</div>';
+
+  // ── Interview rate by work type & location ──────────────────────────────
+  const byType = interviewRateBy(allJobs, j => j.workType || '');
+  const byPlace = interviewRateBy(allJobs, j => locationGroup(j.location)).slice(0, 8);
+  const placeRows = (title, rows) => rows.length ? `
+      <div style="font-size:11px;font-weight:600;color:#64748b;margin:6px 0 8px">${title}</div>
+      ${rows.map((r, i) => `
+        <div class="hbar-row" title="${r.interviewed} of ${r.total} applications reached interview">
+          <div class="hbar-label" style="${i === 0 && r.rate > 0 ? 'color:#16a34a;font-weight:700' : ''}">${escHtml(r.key.length > 14 ? r.key.slice(0, 13) + '…' : r.key)}</div>
+          <div class="hbar-track"><div class="hbar-fill" style="width:${Math.max(r.rate, 2)}%;background:${i === 0 && r.rate > 0 ? '#16a34a' : '#2563eb'}"></div></div>
+          <div class="hbar-count">${r.rate}%</div>
+        </div>
+        <div style="font-size:10px;color:#94a3b8;margin:-8px 0 10px 86px">${r.interviewed}/${r.total} reached interview</div>`).join('')}` : '';
+  document.getElementById('placeChart').innerHTML = (byType.length || byPlace.length)
+    ? placeRows('Work type', byType) + placeRows('Location', byPlace)
+    : '<div style="font-size:12px;color:#94a3b8">Add a work type or location to at least 2 applications in a group to compare</div>';
 
   // ── Pipeline forecast ───────────────────────────────────────────────────
   const fc = pipelineForecast(allJobs);
