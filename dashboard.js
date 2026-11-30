@@ -660,6 +660,73 @@ function interviewRateBy(jobs, keyOf, minApps = 2) {
     .sort((a, b) => b.rate - a.rate || b.total - a.total);
 }
 
+// First answer from the company after applying: an interview, a later round,
+// an offer or a rejection, taken from the job's event history.
+const REPLY_TYPES = ['interview', 'round', 'offer', 'rejected'];
+function firstReply(j) {
+  const applied = new Date(j.appliedDate || '').getTime();
+  if (isNaN(applied)) return null;
+  const first = (j.events || [])
+    .filter(e => REPLY_TYPES.includes(e.type))
+    .map(e => ({ type: e.type, t: new Date(e.date || '').getTime() }))
+    .filter(e => !isNaN(e.t))
+    .sort((a, b) => a.t - b.t)[0];
+  if (!first) return null;
+  return { days: Math.max(0, Math.round((first.t - applied) / 86400000)), positive: first.type !== 'rejected' };
+}
+
+function percentileOf(sorted, p) {
+  if (!sorted.length) return null;
+  return sorted[Math.max(0, Math.min(sorted.length - 1, Math.ceil(p / 100 * sorted.length) - 1))];
+}
+
+// How many days companies took to answer: overall, for good news vs
+// rejections, per application method, and bucketed for a histogram.
+function replyTimes(jobs) {
+  const summary = days => {
+    const s = [...days].sort((a, b) => a - b);
+    return { n: s.length, median: percentileOf(s, 50), p90: percentileOf(s, 90) };
+  };
+  const all = [], positive = [], rejected = [], bySource = {};
+  for (const j of jobs) {
+    const r = firstReply(j);
+    if (!r) continue;
+    all.push(r.days);
+    (r.positive ? positive : rejected).push(r.days);
+    const src = j.applicationMethod || 'online';
+    (bySource[src] = bySource[src] || []).push(r.days);
+  }
+  const edges = [[0, 3, '0–3 days'], [4, 7, '4–7 days'], [8, 14, '1–2 weeks'], [15, 30, '2–4 weeks'], [31, Infinity, '4+ weeks']];
+  return {
+    all: summary(all),
+    positive: summary(positive),
+    rejected: summary(rejected),
+    buckets: edges.map(([lo, hi, label]) => ({ label, count: all.filter(d => d >= lo && d <= hi).length })),
+    bySource: Object.entries(bySource)
+      .map(([key, days]) => ({ key, ...summary(days) }))
+      .filter(s => s.n >= 2)
+      .sort((a, b) => a.median - b.median),
+  };
+}
+
+// Day count by which 90% of replies have arrived; null until there are at
+// least 5 replies to base it on. Cached per jobs list.
+let replyWindowFor = null, replyWindowValue = null;
+function replyWindowDays(jobs = allJobs) {
+  if (replyWindowFor !== jobs) {
+    replyWindowFor = jobs;
+    const s = replyTimes(jobs).all;
+    replyWindowValue = s.n >= 5 ? s.p90 : null;
+  }
+  return replyWindowValue;
+}
+
+// Still waiting on a first answer, and older than the usual reply window.
+function pastReplyWindow(j, windowDays = replyWindowDays()) {
+  if (windowDays === null || j.status !== 'applied' || firstReply(j)) return false;
+  return daysSince(j.appliedDate) > windowDays;
+}
+
 function buildWeeklyRecap(jobs, now = Date.now()) {
   const weekAgo = now - 7 * 86400000;
   const weekAhead = now + 7 * 86400000;
@@ -4231,6 +4298,36 @@ function renderAnalytics() {
           : ''}
         <div style="font-size:11px;color:#94a3b8;margin-top:4px">Based on ${fc.settled} applications sent at least 2 weeks ago.</div>
       </div>`;
+
+  // ── Reply times ─────────────────────────────────────────────────────────
+  const rt = replyTimes(allJobs);
+  const dayStr = n => n === null ? '—' : `${n} day${n === 1 ? '' : 's'}`;
+  const maxBucket = Math.max(...rt.buckets.map(b => b.count), 1);
+  const ghostDays = settings.ghostAfterDays ?? 30;
+  document.getElementById('replyTimeCard').innerHTML = rt.all.n < 3
+    ? '<div style="font-size:12px;color:#94a3b8">Needs at least 3 applications that got an interview, offer or rejection to show reply times</div>'
+    : `<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+        ${fcStat(dayStr(rt.all.median), `typical first reply (${rt.all.n} replies)`)}
+        ${fcStat(dayStr(rt.all.p90), '90% of replies arrive within')}
+        ${fcStat(dayStr(rt.positive.median), `typical wait for good news (${rt.positive.n})`)}
+        ${fcStat(dayStr(rt.rejected.median), `typical wait for a rejection (${rt.rejected.n})`)}
+      </div>
+      ${rt.buckets.map(b => `
+        <div class="hbar-row">
+          <div class="hbar-label">${b.label}</div>
+          <div class="hbar-track"><div class="hbar-fill" style="width:${b.count / maxBucket * 100}%"></div></div>
+          <div class="hbar-count">${b.count}</div>
+        </div>`).join('')}
+      ${rt.bySource.length ? `<div style="font-size:12px;color:#475569;margin-top:8px">By method: ${rt.bySource.map(s => `<strong>${escHtml(s.key)}</strong> ${dayStr(s.median)}`).join(' · ')}</div>` : ''}
+      ${(() => {
+        const w = replyWindowDays();
+        if (w === null) return '';
+        const waiting = allJobs.filter(j => pastReplyWindow(j, w)).length;
+        const tip = ghostDays && ghostDays > w + 7
+          ? ` Your ghost setting waits ${ghostDays} days, much longer than you usually need to wait.`
+          : '';
+        return `<div style="font-size:12px;color:#475569;margin-top:6px">${waiting} application${waiting === 1 ? ' is' : 's are'} still waiting past ${w} days.${tip}</div>`;
+      })()}`;
 
   // ── Skills in demand ─────────────────────────────────────────────────────
   const demand = skillDemand(jobs, settings.mySkills || []);
