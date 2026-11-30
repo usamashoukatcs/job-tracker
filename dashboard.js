@@ -924,6 +924,7 @@ function jobMatchesToken(j, t) {
   }
   switch (t.key) {
     case 'status':   return (j.status || '').startsWith(v);
+    case 'is':       return v === 'overdue' ? pastReplyWindow(j) : false;
     case 'tag':      return (j.tags || []).some(tag => tag.toLowerCase() === v.replace(/^#/, ''));
     case 'company':  return has(j.company, v);
     case 'title':    return has(j.title, v);
@@ -1317,6 +1318,7 @@ function renderJobs() {
           <div class="card-badge">
             <span class="badge ${STATUS_BADGE[j.status] || 'badge-applied'}">${j.status}</span>
             ${stale ? `<span class="badge-stale">🕰 stale</span>` : ''}
+            ${pastReplyWindow(j) ? `<span class="badge-stale" style="background:#ede9fe;color:#5b21b6" title="90% of the replies you've had came within ${replyWindowDays()} days. This one has waited ${daysAgo} days with no answer.">⌛ past reply window</span>` : ''}
             ${j.statusUpdated ? `<span style="font-size:10px;color:#94a3b8;display:block;text-align:right;margin-top:3px">${daysSince(j.statusUpdated)}d</span>` : ''}
             <span data-action="cycle-label" data-job-id="${j.id}" title="Color label: ${LABEL_NAMES[LABEL_COLORS.indexOf(j.colorLabel ?? null)] ?? 'None'} — click to change" style="display:block;width:12px;height:12px;border-radius:50%;margin:5px 0 0 auto;cursor:pointer;${j.colorLabel ? 'background:' + j.colorLabel : 'background:transparent;border:1.5px solid #475569'}"></span></div>
         </div>
@@ -4326,7 +4328,7 @@ function renderAnalytics() {
         const tip = ghostDays && ghostDays > w + 7
           ? ` Your ghost setting waits ${ghostDays} days, much longer than you usually need to wait.`
           : '';
-        return `<div style="font-size:12px;color:#475569;margin-top:6px">${waiting} application${waiting === 1 ? ' is' : 's are'} still waiting past ${w} days.${tip}</div>`;
+        return `<div style="font-size:12px;color:#475569;margin-top:6px">${waiting} application${waiting === 1 ? ' is' : 's are'} still waiting past ${w} days${waiting ? ' (search <code>is:overdue</code> to list them)' : ''}.${tip}</div>`;
       })()}`;
 
   // ── Skills in demand ─────────────────────────────────────────────────────
