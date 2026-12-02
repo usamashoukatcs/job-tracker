@@ -709,6 +709,23 @@ function replyTimes(jobs) {
   };
 }
 
+// How one company has answered you: reply times across its applications,
+// how many are still unanswered, and how each application went.
+function companyReplyHistory(jobs, now = Date.now()) {
+  const replies = [], rows = [];
+  let waiting = 0;
+  for (const j of jobs) {
+    const r = firstReply(j);
+    if (r) replies.push(r.days);
+    const applied = new Date(j.appliedDate || '').getTime();
+    const age = isNaN(applied) ? null : Math.max(0, Math.round((now - applied) / 86400000));
+    if (!r && !['archived', 'withdrawn'].includes(j.status) && age !== null) waiting++;
+    rows.push({ id: j.id, reply: r, age });
+  }
+  const sorted = [...replies].sort((a, b) => a - b);
+  return { replied: replies.length, waiting, median: percentileOf(sorted, 50), slowest: sorted.length ? sorted[sorted.length - 1] : null, rows };
+}
+
 // Day count by which 90% of replies have arrived; null until there are at
 // least 5 replies to base it on. Cached per jobs list.
 let replyWindowFor = null, replyWindowValue = null;
@@ -1444,6 +1461,20 @@ async function openCompanyModal(jobId) {
   const responded = jobs.filter(j => ['interview', 'offer'].includes(j.status) || (j.events || []).some(e => ['interview', 'offer', 'round'].includes(e.type))).length;
   const name = job.company;
   const enc = encodeURIComponent(name);
+  const hist = companyReplyHistory(jobs);
+  const histById = new Map(hist.rows.map(r => [r.id, r]));
+  const dayWord = n => `${n} day${n === 1 ? '' : 's'}`;
+  const replyLine = !hist.replied
+    ? (hist.waiting ? `No reply yet to any of your ${hist.waiting} open application${hist.waiting === 1 ? '' : 's'} here.` : '')
+    : `Replied to ${hist.replied} of ${jobs.length}, usually after <b style="color:#1e293b">${dayWord(hist.median)}</b>` +
+      (hist.replied > 1 ? ` (slowest ${dayWord(hist.slowest)})` : '') +
+      (hist.waiting ? ` · ${hist.waiting} still waiting` : '') + '.';
+  const rowReply = j => {
+    const h = histById.get(j.id);
+    if (h?.reply) return `<span style="color:${h.reply.positive ? '#16a34a' : '#dc2626'}">replied in ${dayWord(h.reply.days)}</span>`;
+    if (h?.age !== null && h?.age !== undefined && !['archived', 'withdrawn'].includes(j.status)) return `<span style="color:#94a3b8">waiting ${dayWord(h.age)}</span>`;
+    return '';
+  };
 
   document.getElementById('companyModalTitle').textContent = `🏢 ${name}`;
   document.getElementById('companyNoteSaved').textContent = note ? `Notes updated ${fmtDate(note.updated)}` : '';
@@ -1453,6 +1484,7 @@ async function openCompanyModal(jobId) {
       <span><b style="color:#1e293b">${responded}</b> reached interview</span>
       <span>first applied ${escHtml(fmtDate(jobs[jobs.length - 1].appliedDate))}</span>
     </div>
+    ${replyLine ? `<div style="font-size:12px;color:#475569;margin:-4px 0 12px">⏱ ${replyLine}</div>` : ''}
     <label class="form-label">Company notes <span style="font-weight:400;color:#94a3b8">(shared by every application here — culture, stack, people, salary intel)</span></label>
     <textarea id="companyNoteInput" rows="5" placeholder="Tech stack, interview process, people you've talked to, what to avoid…"
       style="width:100%;padding:8px 12px;border:1.5px solid #e2e8f0;border-radius:8px;font-size:13px;resize:vertical;box-sizing:border-box;font-family:inherit">${escHtml(note?.text || '')}</textarea>
@@ -1460,7 +1492,7 @@ async function openCompanyModal(jobId) {
     ${jobs.map(j => `
       <div style="display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:5px 0;border-bottom:1px solid #f1f5f9">
         <span>${escHtml(j.title)}${j.statusReason ? `<span style="color:#94a3b8;font-size:11px"> — ${escHtml(j.statusReason)}</span>` : ''}</span>
-        <span style="white-space:nowrap;color:#64748b;font-size:12px">${escHtml(j.status)} · ${escHtml(fmtDate(j.appliedDate))}</span>
+        <span style="white-space:nowrap;color:#64748b;font-size:12px">${escHtml(j.status)} · ${escHtml(fmtDate(j.appliedDate))}${rowReply(j) ? ` · ${rowReply(j)}` : ''}</span>
       </div>`).join('')}
     ${contacts.length ? `
       <div style="font-size:13px;font-weight:600;color:#475569;margin:14px 0 6px">People</div>
