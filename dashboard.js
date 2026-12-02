@@ -726,6 +726,28 @@ function companyReplyHistory(jobs, now = Date.now()) {
   return { replied: replies.length, waiting, median: percentileOf(sorted, 50), slowest: sorted.length ? sorted[sorted.length - 1] : null, rows };
 }
 
+// Interview rate with vs without things you control (a cover letter, a named
+// contact, a saved job description, a follow-up), over applications sent at
+// least settleDays ago. A factor shows only when both sides have minEach apps.
+const INTERVIEW_FACTORS = [
+  { key: 'cover',   label: 'Cover letter',      has: j => !!(j.coverLetter || '').trim() },
+  { key: 'contact', label: 'Named contact',     has: j => !!((j.recruiterName || '').trim() || (j.contactEmail || '').trim() || (j.recruiterLinkedin || '').trim()) },
+  { key: 'jd',      label: 'Saved job description', has: j => !!(j.jobDescription || '').trim() },
+  { key: 'follow',  label: 'Followed up',       has: j => !!j.followUpSent },
+];
+function interviewFactors(jobs, now = Date.now(), settleDays = 14, minEach = 3) {
+  const settled = jobs.filter(j => {
+    const t = new Date(j.appliedDate || '').getTime();
+    return !isNaN(t) && now - t >= settleDays * 86400000;
+  });
+  return INTERVIEW_FACTORS.map(f => {
+    const g = interviewRateBy(settled, j => (f.has(j) ? 'with' : 'without'), 1);
+    const w = g.find(x => x.key === 'with'), wo = g.find(x => x.key === 'without');
+    if (!w || !wo || w.total < minEach || wo.total < minEach) return null;
+    return { ...f, with: w, without: wo, lift: w.rate - wo.rate };
+  }).filter(Boolean).sort((a, b) => b.lift - a.lift);
+}
+
 // Day count by which 90% of replies have arrived; null until there are at
 // least 5 replies to base it on. Cached per jobs list.
 let replyWindowFor = null, replyWindowValue = null;
@@ -4362,6 +4384,23 @@ function renderAnalytics() {
           : '';
         return `<div style="font-size:12px;color:#475569;margin-top:6px">${waiting} application${waiting === 1 ? ' is' : 's are'} still waiting past ${w} days${waiting ? ' (search <code>is:overdue</code> to list them)' : ''}.${tip}</div>`;
       })()}`;
+
+  // ── What gets you interviews ────────────────────────────────────────────
+  const factors = interviewFactors(allJobs);
+  document.getElementById('factorsCard').innerHTML = !factors.length
+    ? '<div style="font-size:12px;color:#94a3b8">Needs at least 3 applications older than 2 weeks both with and without a cover letter, contact, job description or follow-up to compare</div>'
+    : factors.map(f => `
+        <div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid #f1f5f9;font-size:13px">
+          <div style="width:160px">${escHtml(f.label)}</div>
+          <div style="flex:1;color:#475569">
+            <strong style="color:${f.lift > 0 ? '#16a34a' : f.lift < 0 ? '#dc2626' : '#475569'}">${f.with.rate}%</strong> with
+            <span style="color:#94a3b8">(${f.with.interviewed}/${f.with.total})</span>
+            &nbsp;vs&nbsp; <strong>${f.without.rate}%</strong> without
+            <span style="color:#94a3b8">(${f.without.interviewed}/${f.without.total})</span>
+          </div>
+          <div style="width:70px;text-align:right;font-weight:700;color:${f.lift > 0 ? '#16a34a' : f.lift < 0 ? '#dc2626' : '#94a3b8'}">${f.lift > 0 ? '+' : ''}${f.lift} pts</div>
+        </div>`).join('') +
+      `<div style="font-size:11px;color:#94a3b8;margin-top:8px">Interview rate of applications sent at least 2 weeks ago. Small groups swing a lot, and a contact or follow-up added after an interview also counts here, so treat it as a hint.</div>`;
 
   // ── Skills in demand ─────────────────────────────────────────────────────
   const demand = skillDemand(jobs, settings.mySkills || []);
