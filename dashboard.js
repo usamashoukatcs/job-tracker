@@ -641,6 +641,33 @@ function locationGroup(loc) {
 }
 
 // Interview rate per group, for groups with at least `minApps` applications.
+const ROLE_LEVELS = [
+  ['Intern', /\b(intern|internship|trainee|apprentice)\b/],
+  ['Lead+', /\b(lead|principal|staff|head|manager|director|architect|vp)\b/],
+  ['Senior', /\b(senior|sr)\b/],
+  ['Junior', /\b(junior|jr|entry[- ]level|graduate|grad)\b/],
+];
+const ROLE_FAMILIES = [
+  ['Full-stack', /\bfull[- ]?stack\b/],
+  ['DevOps / Cloud', /\b(devops|sre|site reliability|platform|cloud|infrastructure|kubernetes)\b/],
+  ['Data / ML', /\b(data|ml|machine learning|ai|analytics|analyst)\b/],
+  ['Mobile', /\b(ios|android|mobile|flutter|react native)\b/],
+  ['QA / Test', /\b(qa|test|tester|testing|quality|sdet)\b/],
+  ['Frontend', /\b(front[- ]?end|react|vue|angular|ui)\b/],
+  ['Backend', /\b(back[- ]?end|server[- ]side|api|golang|go|java|python|node(\.js)?|php|ruby)\b|\.net\b|\bc#/],
+];
+function roleLevel(title) {
+  const t = (title || '').toLowerCase();
+  if (!t.trim()) return '';
+  const hit = ROLE_LEVELS.find(([, re]) => re.test(t));
+  return hit ? hit[0] : 'Mid';
+}
+function roleFamily(title) {
+  const t = (title || '').toLowerCase();
+  const hit = ROLE_FAMILIES.find(([, re]) => re.test(t));
+  return hit ? hit[0] : (t.trim() ? 'Other' : '');
+}
+
 function interviewRateBy(jobs, keyOf, minApps = 2) {
   const status = j => j.status === 'archived' && j.archivedFrom ? j.archivedFrom : j.status;
   const reached = j => ['interview', 'offer'].includes(status(j)) || !!j.interviewDate ||
@@ -4334,6 +4361,12 @@ function renderAnalytics() {
   document.getElementById('placeChart').innerHTML = (byType.length || byPlace.length)
     ? placeRows('Work type', byType) + placeRows('Location', byPlace)
     : '<div style="font-size:12px;color:#94a3b8">Add a work type or location to at least 2 applications in a group to compare</div>';
+
+  const byLevel = interviewRateBy(allJobs, j => roleLevel(j.title));
+  const byFamily = interviewRateBy(allJobs, j => roleFamily(j.title));
+  document.getElementById('roleChart').innerHTML = (byLevel.length || byFamily.length)
+    ? placeRows('Level', byLevel) + placeRows('Role type', byFamily)
+    : '<div style="font-size:12px;color:#94a3b8">Needs at least 2 applications with the same level or role type to compare</div>';
 
   // ── Pipeline forecast ───────────────────────────────────────────────────
   const fc = pipelineForecast(allJobs);
