@@ -81,7 +81,7 @@ function launchConfetti() {
   }
 }
 
-function showToast(msg, type = 'info', { label, onClick } = {}) {
+function showToast(msg, type = 'info', { label, onClick, duration = 4000 } = {}) {
   const container = document.getElementById('toast-container');
   const el = document.createElement('div');
   el.className = `toast toast-${type}`;
@@ -94,7 +94,7 @@ function showToast(msg, type = 'info', { label, onClick } = {}) {
     el.appendChild(btn);
   }
   container.appendChild(el);
-  const tid = setTimeout(() => el.remove(), 4000);
+  const tid = setTimeout(() => el.remove(), duration);
   if (label && onClick) el.addEventListener('click', () => clearTimeout(tid), { once: true });
 }
 
@@ -2674,19 +2674,32 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Bulk action buttons
   document.getElementById('bulkArchiveBtn').addEventListener('click', async () => {
-    const ids = [...selectedIds];
-    for (const id of ids) await send('UPDATE_JOB', { id, updates: { status: 'archived' } });
+    const jobs = allJobs.filter(j => selectedIds.has(j.id) && j.status !== 'archived');
+    const snapshots = jobs.map(statusSnapshot);
+    const now = new Date().toISOString();
+    for (const j of jobs) {
+      await send('UPDATE_JOB', { id: j.id, updates: { status: 'archived', archivedFrom: j.status, statusUpdated: now, _note: `Archived as ${j.status}` } });
+    }
     clearSelection();
-    showToast(`Archived ${ids.length} job${ids.length !== 1 ? 's' : ''}`, 'info');
     await reload();
+    const n = jobs.length;
+    showToast(`Archived ${n} job${n !== 1 ? 's' : ''}`, 'info', n ? { label: 'Undo', onClick: () => restoreSnapshots(snapshots), duration: 8000 } : {});
   });
   document.getElementById('bulkDeleteBtn').addEventListener('click', async () => {
-    const ids = [...selectedIds];
-    if (!confirm(`Delete ${ids.length} job${ids.length !== 1 ? 's' : ''}? This cannot be undone.`)) return;
-    for (const id of ids) await send('DELETE_JOB', { id });
+    const res = await send('DELETE_JOBS', { ids: [...selectedIds] });
+    const removed = res?.removed || [];
+    const n = removed.length;
     clearSelection();
-    showToast(`Deleted ${ids.length} job${ids.length !== 1 ? 's' : ''}`, 'info');
     await reload();
+    showToast(`Deleted ${n} job${n !== 1 ? 's' : ''}`, 'info', n ? {
+      label: 'Undo',
+      onClick: async () => {
+        const back = await send('RESTORE_JOBS', { items: removed });
+        await reload();
+        showToast(`Restored ${back?.restored ?? 0} job${back?.restored === 1 ? '' : 's'}`, 'success');
+      },
+      duration: 8000
+    } : {});
   });
   document.getElementById('bulkCancelBtn').addEventListener('click', clearSelection);
 

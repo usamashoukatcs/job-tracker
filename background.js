@@ -50,6 +50,32 @@ async function addJob(data) {
   return job;
 }
 
+function removeJobs(jobs, ids) {
+  const drop = new Set(ids);
+  const kept = [], removed = [];
+  jobs.forEach((job, index) => {
+    if (!drop.has(job.id)) { kept.push(job); return; }
+    removed.push({ job, index, after: jobs[index - 1]?.id ?? null, before: jobs.slice(index + 1).find(j => !drop.has(j.id))?.id ?? null });
+  });
+  return { kept, removed };
+}
+
+function restoreJobs(jobs, items) {
+  const out = [...jobs];
+  const have = new Set(out.map(j => j.id));
+  let restored = 0;
+  for (const { job, index, after, before } of [...items].sort((a, b) => a.index - b.index)) {
+    if (!job?.id || have.has(job.id)) continue;
+    const pos = after && have.has(after) ? out.findIndex(j => j.id === after) + 1
+      : before && have.has(before) ? out.findIndex(j => j.id === before)
+      : Math.min(Math.max(index ?? out.length, 0), out.length);
+    out.splice(pos, 0, job);
+    have.add(job.id);
+    restored++;
+  }
+  return { jobs: out, restored };
+}
+
 async function updateJob(id, updates) {
   const jobs = await getJobs();
   const i = jobs.findIndex(j => j.id === id);
@@ -490,6 +516,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         const jobs = await getJobs();
         await saveJobs(jobs.filter(j => j.id !== msg.id));
         reply({ ok: true });
+        break;
+      }
+      case 'DELETE_JOBS': {
+        const { kept, removed } = removeJobs(await getJobs(), msg.ids || []);
+        if (removed.length) await saveJobs(kept);
+        reply({ removed });
+        break;
+      }
+      case 'RESTORE_JOBS': {
+        const { jobs, restored } = restoreJobs(await getJobs(), msg.items || []);
+        if (restored) await saveJobs(jobs);
+        reply({ restored });
         break;
       }
       case 'CHECK_POSTING': {
