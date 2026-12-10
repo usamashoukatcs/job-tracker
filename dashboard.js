@@ -762,6 +762,39 @@ const INTERVIEW_FACTORS = [
   { key: 'jd',      label: 'Saved job description', has: j => !!(j.jobDescription || '').trim() },
   { key: 'follow',  label: 'Followed up',       has: j => !!j.followUpSent },
 ];
+function monthKey(date) {
+  const d = new Date(date || '');
+  return isNaN(d) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function monthlyResults(jobs, now = Date.now(), months = 6, settleDays = 14) {
+  const rates = new Map(interviewRateBy(jobs, j => monthKey(j.appliedDate), 1).map(g => [g.key, g]));
+  const replied = {};
+  for (const j of jobs) {
+    const k = monthKey(j.appliedDate);
+    if (k && firstReply(j)) replied[k] = (replied[k] || 0) + 1;
+  }
+  const today = new Date(now);
+  const rows = [];
+  for (let i = months - 1; i >= 0; i--) {
+    const start = new Date(today.getFullYear(), today.getMonth() - i, 1);
+    const end = new Date(today.getFullYear(), today.getMonth() - i + 1, 1);
+    const key = monthKey(start);
+    const g = rates.get(key) || { total: 0, interviewed: 0 };
+    rows.push({
+      key,
+      label: start.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
+      sent: g.total,
+      replied: replied[key] || 0,
+      interviewed: g.interviewed,
+      replyRate: g.total ? Math.round((replied[key] || 0) / g.total * 100) : null,
+      interviewRate: g.total ? Math.round(g.interviewed / g.total * 100) : null,
+      settling: now - end.getTime() < settleDays * 86400000,
+    });
+  }
+  return rows;
+}
+
 function interviewFactors(jobs, now = Date.now(), settleDays = 14, minEach = 3) {
   const settled = jobs.filter(j => {
     const t = new Date(j.appliedDate || '').getTime();
@@ -4434,6 +4467,19 @@ function renderAnalytics() {
           <div style="width:70px;text-align:right;font-weight:700;color:${f.lift > 0 ? '#16a34a' : f.lift < 0 ? '#dc2626' : '#94a3b8'}">${f.lift > 0 ? '+' : ''}${f.lift} pts</div>
         </div>`).join('') +
       `<div style="font-size:11px;color:#94a3b8;margin-top:8px">Interview rate of applications sent at least 2 weeks ago. Small groups swing a lot, and a contact or follow-up added after an interview also counts here, so treat it as a hint.</div>`;
+
+  const monthly = monthlyResults(allJobs);
+  const monthBar = (rate, color) => `<div class="hbar-track" style="flex:1"><div class="hbar-fill" style="width:${Math.max(rate ?? 0, rate ? 2 : 0)}%;background:${color}"></div></div>`;
+  document.getElementById('monthlyCard').innerHTML = !monthly.some(m => m.sent)
+    ? '<div style="font-size:12px;color:#94a3b8">No applications in the last 6 months yet</div>'
+    : `<div style="display:grid;grid-template-columns:90px 60px 1fr 44px 1fr 44px;gap:6px 10px;align-items:center;font-size:12px">
+        <div></div><div style="color:#94a3b8">Sent</div><div style="color:#94a3b8;grid-column:span 2">Got a reply</div><div style="color:#94a3b8;grid-column:span 2">Reached interview</div>
+        ${monthly.map(m => `
+          <div style="font-weight:600;${m.settling ? 'color:#94a3b8' : ''}" title="${m.settling ? 'Replies to these are still coming in' : ''}">${escHtml(m.label)}${m.settling ? ' ⏳' : ''}</div>
+          <div>${m.sent}</div>
+          ${m.sent ? `${monthBar(m.replyRate, '#2563eb')}<div title="${m.replied} of ${m.sent}">${m.replyRate}%</div>${monthBar(m.interviewRate, '#16a34a')}<div title="${m.interviewed} of ${m.sent}">${m.interviewRate}%</div>` : '<div style="grid-column:span 4;color:#cbd5e1">—</div>'}`).join('')}
+      </div>
+      <div style="font-size:11px;color:#94a3b8;margin-top:8px">Grouped by the month you applied. ⏳ months include applications less than 2 weeks old, so their rates may still go up.</div>`;
 
   // ── Skills in demand ─────────────────────────────────────────────────────
   const demand = skillDemand(jobs, settings.mySkills || []);
