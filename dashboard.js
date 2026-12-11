@@ -795,6 +795,37 @@ function monthlyResults(jobs, now = Date.now(), months = 6, settleDays = 14) {
   return rows;
 }
 
+const ROUND_TYPES = ['Phone Screen', 'Take-home', 'Technical', 'System Design', 'Behavioral', 'HR', 'Final Round'];
+const ROUND_COLORS = { 'Phone Screen': '#6366f1', 'Technical': '#ef4444', 'System Design': '#f97316', 'Behavioral': '#eab308', 'Final Round': '#22c55e', 'HR': '#3b82f6', 'Take-home': '#a855f7', 'Other': '#64748b' };
+
+function roundTypeOf(e) {
+  if (ROUND_TYPES.includes(e.type)) return e.type;
+  if (e.type !== 'round') return null;
+  const t = (e.note || '').split(':')[0].trim();
+  return ROUND_TYPES.includes(t) ? t : 'Other';
+}
+
+function roundOutcomes(jobs) {
+  const by = {};
+  for (const j of jobs) {
+    const rounds = (j.events || [])
+      .map(e => ({ type: roundTypeOf(e), t: new Date(e.date || '').getTime() }))
+      .filter(r => r.type)
+      .sort((a, b) => (isNaN(a.t) ? 0 : a.t) - (isNaN(b.t) ? 0 : b.t));
+    rounds.forEach((r, i) => {
+      const g = by[r.type] || (by[r.type] = { type: r.type, reached: 0, passed: 0, ended: 0, waiting: 0 });
+      g.reached++;
+      if (i < rounds.length - 1 || j.status === 'offer') g.passed++;
+      else if (j.status === 'rejected' || j.status === 'ghosted') g.ended++;
+      else if (j.status !== 'archived') g.waiting++;
+    });
+  }
+  return [...ROUND_TYPES, 'Other'].filter(t => by[t]).map(t => {
+    const g = by[t], decided = g.passed + g.ended;
+    return { ...g, decided, rate: decided ? Math.round(g.passed / decided * 100) : null };
+  });
+}
+
 function interviewFactors(jobs, now = Date.now(), settleDays = 14, minEach = 3) {
   const settled = jobs.filter(j => {
     const t = new Date(j.appliedDate || '').getTime();
@@ -3359,18 +3390,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!date) { showToast('Please pick a date.', 'error'); return; }
     const eventDate = new Date(date).toISOString();
     const label = note ? `${type}: ${note}` : type;
-    await send('UPDATE_JOB', { id: jobId, updates: { _note: label, status: allJobs.find(j => j.id === jobId)?.status } });
-    // Patch the event type to 'round' so it gets the purple dot
-    const jobs = await send('GET_JOBS', {});
-    const job = jobs && jobs.find ? jobs.find(j => j.id === jobId) : null;
-    if (job && job.events) {
-      const last = job.events[job.events.length - 1];
-      if (last && last.note === label) {
-        last.type = 'round';
-        last.date = eventDate;
-        await send('UPDATE_JOB', { id: jobId, updates: { events: job.events } });
-      }
-    }
+    const res = await send('GET_JOBS');
+    const job = (res?.jobs || []).find(j => j.id === jobId);
+    if (!job) { showToast('Job not found — reload the dashboard and try again.', 'error'); return; }
+    const events = [...(job.events || []), { date: eventDate, type: 'round', note: label }];
+    const saved = await send('UPDATE_JOB', { id: jobId, updates: { events } });
+    if (!saved?.job) { showToast('Could not save the round.', 'error'); return; }
     closeRound();
     showToast(`Round logged: ${type}`, 'success');
     await reload();
@@ -4614,23 +4639,27 @@ function renderAnalytics() {
   // Interview round breakdown
   const roundEl = document.getElementById('roundChart');
   if (roundEl) {
-    const ROUND_TYPES = ['Phone Screen', 'Technical', 'System Design', 'Behavioral', 'Final Round', 'HR', 'Take-home'];
-    const roundCounts = {};
-    for (const j of jobs) {
-      for (const ev of (j.events || [])) {
-        if (ROUND_TYPES.includes(ev.type)) roundCounts[ev.type] = (roundCounts[ev.type] || 0) + 1;
-      }
-    }
-    const roundEntries = ROUND_TYPES.map(r => ({ type: r, count: roundCounts[r] || 0 })).filter(r => r.count > 0).sort((a, b) => b.count - a.count);
-    const maxRound = Math.max(...roundEntries.map(r => r.count), 1);
-    const ROUND_COLORS = { 'Phone Screen': '#6366f1', 'Technical': '#ef4444', 'System Design': '#f97316', 'Behavioral': '#eab308', 'Final Round': '#22c55e', 'HR': '#3b82f6', 'Take-home': '#a855f7' };
-    roundEl.innerHTML = roundEntries.length
-      ? roundEntries.map(r => `
-          <div class="hbar-row">
-            <div class="hbar-label" title="${r.type}">${r.type.length > 14 ? r.type.slice(0, 13) + '…' : r.type}</div>
-            <div class="hbar-track"><div class="hbar-fill" style="width:${Math.round(r.count/maxRound*100)}%;background:${ROUND_COLORS[r.type] || '#64748b'}"></div></div>
-            <div class="hbar-count">${r.count}</div>
-          </div>`).join('')
+    const rows = roundOutcomes(jobs);
+    const worst = rows.filter(r => r.decided >= 2 && r.ended).sort((a, b) => a.rate - b.rate || b.ended - a.ended)[0];
+    roundEl.innerHTML = rows.length
+      ? `<div style="font-size:12px;color:#64748b;margin-bottom:10px">${worst
+          ? `Most interviews end at <b style="color:${ROUND_COLORS[worst.type]}">${worst.type}</b>: you moved on from ${worst.passed} of ${worst.decided} (${worst.rate}%).`
+          : 'Pass rates show once a round type has at least 2 known results.'}</div>`
+        + rows.map(r => {
+          const pct = n => (n / r.reached * 100).toFixed(1);
+          const detail = `${r.reached} reached · ${r.passed} moved on · ${r.ended} ended here (rejected or ghosted)${r.waiting ? ` · ${r.waiting} waiting` : ''}`;
+          return `
+          <div class="hbar-row" title="${detail}">
+            <div class="hbar-label" style="width:96px">${r.type}</div>
+            <div class="hbar-track" style="display:flex">
+              <div class="hbar-fill" style="width:${pct(r.passed)}%;background:#22c55e;border-radius:0"></div>
+              <div class="hbar-fill" style="width:${pct(r.ended)}%;background:#ef4444;border-radius:0"></div>
+              <div class="hbar-fill" style="width:${pct(r.waiting)}%;background:#94a3b8;border-radius:0"></div>
+            </div>
+            <div class="hbar-count" style="width:auto;min-width:96px;font-weight:600">${r.rate === null || r.decided < 2 ? `${r.reached} reached${r.waiting ? ` · ${r.waiting} waiting` : ''}` : `${r.passed}/${r.decided} passed · ${r.rate}%`}</div>
+          </div>`;
+        }).join('')
+        + '<div style="font-size:10px;color:#94a3b8;margin-top:2px"><span style="color:#22c55e">■</span> moved on &nbsp; <span style="color:#ef4444">■</span> ended here &nbsp; <span style="color:#94a3b8">■</span> waiting</div>'
       : '<div style="font-size:12px;color:#94a3b8">No interview rounds logged yet — use the 🎙 Round button on jobs in the Interview stage</div>';
   }
 
