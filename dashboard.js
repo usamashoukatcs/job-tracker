@@ -236,8 +236,9 @@ async function exportJson() {
   const res = await send('GET_COMPANY_NOTES');
   const companyNotes = res?.notes || {};
   const templates = (await send('GET_EMAIL_TEMPLATES'))?.templates || {};
-  const extras = Object.keys(companyNotes).length || Object.keys(templates).length;
-  const json = JSON.stringify(extras ? { jobs: allJobs, companyNotes, emailTemplates: templates } : allJobs, null, 2);
+  const avoidCompanies = (await send('GET_AVOID_LIST'))?.avoid || {};
+  const extras = Object.keys(companyNotes).length || Object.keys(templates).length || Object.keys(avoidCompanies).length;
+  const json = JSON.stringify(extras ? { jobs: allJobs, companyNotes, emailTemplates: templates, avoidCompanies } : allJobs, null, 2);
   const blob = new Blob([json], { type: 'application/json' });
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement('a');
@@ -250,11 +251,12 @@ async function exportJson() {
 
 async function restoreJson(file) {
   const text = await file.text();
-  let jobs, companyNotes = null, templates = null;
+  let jobs, companyNotes = null, templates = null, avoidCompanies = null;
   try { jobs = JSON.parse(text); } catch { showToast('Invalid JSON file.', 'error'); return; }
   if (jobs && !Array.isArray(jobs) && Array.isArray(jobs.jobs)) {
     companyNotes = jobs.companyNotes || null;
     templates = jobs.emailTemplates || null;
+    avoidCompanies = jobs.avoidCompanies || null;
     jobs = jobs.jobs;
   }
   if (!Array.isArray(jobs) || !jobs.length) { showToast('File contains no jobs.', 'error'); return; }
@@ -272,6 +274,11 @@ async function restoreJson(file) {
     const existing = (await send('GET_COMPANY_NOTES'))?.notes || {};
     for (const [key, note] of Object.entries(companyNotes)) {
       if (replace || !existing[key]) await send('SAVE_COMPANY_NOTE', { key, text: note.text });
+    }
+  }
+  if (avoidCompanies) {
+    for (const [key, a] of Object.entries(avoidCompanies)) {
+      if (replace || !avoidList[key]) await send('SET_AVOID', { key, name: a.name, reason: a.reason, avoid: true });
     }
   }
   if (templates) {
@@ -337,6 +344,18 @@ function exportAllCalendar() {
     .flatMap(jobCalendarEvents)
     .filter(e => e.date.slice(0, 10) >= today);
   downloadIcs(events, `job-dates-${today}.ics`);
+}
+
+let avoidList = {};
+
+function avoidedCompany(name, avoid = avoidList) {
+  return avoid[companyKey(name)] || null;
+}
+
+function avoidBadge(name) {
+  const a = avoidedCompany(name);
+  if (!a) return '';
+  return `<span class="badge-avoid" title="${escHtml(a.reason ? `Avoid: ${a.reason}` : 'You marked this company to avoid')}">⛔ avoid</span>`;
 }
 
 function companyKey(name) {
@@ -1054,7 +1073,7 @@ function jobMatchesToken(j, t) {
   }
   switch (t.key) {
     case 'status':   return (j.status || '').startsWith(v);
-    case 'is':       return v === 'overdue' ? pastReplyWindow(j) : false;
+    case 'is':       return v === 'overdue' ? pastReplyWindow(j) : v === 'avoid' ? !!avoidedCompany(j.company) : false;
     case 'tag':      return (j.tags || []).some(tag => tag.toLowerCase() === v.replace(/^#/, ''));
     case 'company':  return has(j.company, v);
     case 'title':    return has(j.title, v);
@@ -1448,6 +1467,7 @@ function renderJobs() {
           <div class="card-badge">
             <span class="badge ${STATUS_BADGE[j.status] || 'badge-applied'}">${j.status}</span>
             ${stale ? `<span class="badge-stale">🕰 stale</span>` : ''}
+            ${avoidBadge(j.company)}
             ${pastReplyWindow(j) ? `<span class="badge-stale" style="background:#ede9fe;color:#5b21b6" title="90% of the replies you've had came within ${replyWindowDays()} days. This one has waited ${daysAgo} days with no answer.">⌛ past reply window</span>` : ''}
             ${j.statusUpdated ? `<span style="font-size:10px;color:#94a3b8;display:block;text-align:right;margin-top:3px">${daysSince(j.statusUpdated)}d</span>` : ''}
             <span data-action="cycle-label" data-job-id="${j.id}" title="Color label: ${LABEL_NAMES[LABEL_COLORS.indexOf(j.colorLabel ?? null)] ?? 'None'} — click to change" style="display:block;width:12px;height:12px;border-radius:50%;margin:5px 0 0 auto;cursor:pointer;${j.colorLabel ? 'background:' + j.colorLabel : 'background:transparent;border:1.5px solid #475569'}"></span></div>
@@ -1570,6 +1590,7 @@ async function openCompanyModal(jobId) {
     .sort((a, b) => new Date(b.appliedDate) - new Date(a.appliedDate));
   const res = await send('GET_COMPANY_NOTES');
   const note = res?.notes?.[companyModalKey];
+  const avoid = avoidList[companyModalKey] || null;
   const contacts = collectContacts(jobs);
   const responded = jobs.filter(j => ['interview', 'offer'].includes(j.status) || (j.events || []).some(e => ['interview', 'offer', 'round'].includes(e.type))).length;
   const name = job.company;
@@ -1598,6 +1619,14 @@ async function openCompanyModal(jobId) {
       <span>first applied ${escHtml(fmtDate(jobs[jobs.length - 1].appliedDate))}</span>
     </div>
     ${replyLine ? `<div style="font-size:12px;color:#475569;margin:-4px 0 12px">⏱ ${replyLine}</div>` : ''}
+    <div id="avoidBox" style="border:1.5px solid ${avoid ? '#fecaca' : '#e2e8f0'};background:${avoid ? '#fef2f2' : 'transparent'};border-radius:8px;padding:8px 12px;margin-bottom:12px">
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:${avoid ? '#991b1b' : '#475569'};cursor:pointer">
+        <input type="checkbox" id="avoidToggle" ${avoid ? 'checked' : ''}> ⛔ Avoid this company
+      </label>
+      <div style="font-size:11px;color:#94a3b8;margin:2px 0 0 24px">Warns you when you open its job pages, badges its jobs, and leaves it out of reapply suggestions.</div>
+      <input id="avoidReason" maxlength="200" placeholder="Why? e.g. ghosted after final round, lowball offer, unpaid take-home" value="${escHtml(avoid?.reason || '')}"
+        style="display:${avoid ? 'block' : 'none'};width:100%;margin-top:6px;padding:6px 10px;border:1.5px solid #e2e8f0;border-radius:6px;font-size:13px;box-sizing:border-box;font-family:inherit">
+    </div>
     <label class="form-label">Company notes <span style="font-weight:400;color:#94a3b8">(shared by every application here — culture, stack, people, salary intel)</span></label>
     <textarea id="companyNoteInput" rows="5" placeholder="Tech stack, interview process, people you've talked to, what to avoid…"
       style="width:100%;padding:8px 12px;border:1.5px solid #e2e8f0;border-radius:8px;font-size:13px;resize:vertical;box-sizing:border-box;font-family:inherit">${escHtml(note?.text || '')}</textarea>
@@ -1617,6 +1646,26 @@ async function openCompanyModal(jobId) {
       <a class="card-btn" style="text-decoration:none" target="_blank" href="https://www.google.com/search?q=${enc}%20engineering%20blog">📰 Eng blog</a>
     </div>`;
 
+  const saveAvoid = async () => {
+    const on = document.getElementById('avoidToggle').checked;
+    const reasonEl = document.getElementById('avoidReason');
+    reasonEl.style.display = on ? 'block' : 'none';
+    const box = document.getElementById('avoidBox');
+    box.style.borderColor = on ? '#fecaca' : '#e2e8f0';
+    box.style.background = on ? '#fef2f2' : 'transparent';
+    const res = await send('SET_AVOID', { key: companyModalKey, name, reason: reasonEl.value.trim(), avoid: on });
+    avoidList = res?.avoid || avoidList;
+    if (viewMode === 'kanban') renderKanban(); else renderJobs();
+  };
+  document.getElementById('avoidToggle').addEventListener('change', async e => {
+    await saveAvoid();
+    showToast(e.target.checked ? `${escHtml(name)} marked to avoid` : `${escHtml(name)} removed from your avoid list`, 'success');
+  });
+  let avoidTimer = null;
+  document.getElementById('avoidReason').addEventListener('input', () => {
+    clearTimeout(avoidTimer);
+    avoidTimer = setTimeout(saveAvoid, 600);
+  });
   document.getElementById('companyNoteInput').addEventListener('input', e => {
     clearTimeout(companyNoteTimer);
     const key = companyModalKey, text = e.target.value.trim();
@@ -2474,11 +2523,13 @@ async function markFollowupSent() {
 // ── Reload ───────────────────────────────────────────────────────────────────
 
 async function reload() {
-  const [jobsRes, settingsRes, templatesRes] = await Promise.all([
+  const [jobsRes, settingsRes, templatesRes, avoidRes] = await Promise.all([
     send('GET_JOBS'),
     send('GET_SETTINGS'),
-    send('GET_EMAIL_TEMPLATES')
+    send('GET_EMAIL_TEMPLATES'),
+    send('GET_AVOID_LIST')
   ]);
+  avoidList = avoidRes?.avoid || {};
   emailTemplates = templatesRes?.templates || {};
   allJobs  = jobsRes?.jobs || [];
   settings = settingsRes?.settings || {};
@@ -3480,13 +3531,13 @@ function scheduleNotesSave() {
 
 // Companies where every tracked application was rejected or ghosted at least
 // `months` ago, and that are not already on the wishlist.
-function reapplyCandidates(jobs, wishlist, months, now = Date.now()) {
+function reapplyCandidates(jobs, wishlist, months, now = Date.now(), avoid = avoidList) {
   if (!months) return [];
   const cutoff = now - months * 30.44 * 86400000;
   const onWishlist = new Set((wishlist || []).map(i => companyKey(i.company)));
   const out = [];
   for (const [key, group] of groupByCompany(jobs)) {
-    if (onWishlist.has(key)) continue;
+    if (onWishlist.has(key) || avoid[key]) continue;
     let lastClosed = 0, interviewed = false;
     const closed = group.every(j => {
       const status = j.status === 'archived' ? j.archivedFrom : j.status;
@@ -3557,6 +3608,7 @@ async function renderWishlist() {
           ${item.url ? `<div class="meta-item"><a href="${item.url}" target="_blank" style="color:#2563eb;text-decoration:none">🔗 View Posting</a></div>` : ''}
           <div class="meta-item" style="color:#94a3b8;font-size:11px">Added ${fmtDate(item.addedAt)}</div>
           ${appliedBadge}${staleBadge}
+          ${avoidedCompany(item.company) ? `<div class="meta-item">${avoidBadge(item.company)}${avoidedCompany(item.company).reason ? ` <span style="color:#991b1b;font-size:11px">${escHtml(avoidedCompany(item.company).reason)}</span>` : ''}</div>` : ''}
         </div>
         ${item.notes ? `<div class="card-notes">${item.notes}</div>` : ''}
       </div>
@@ -3831,7 +3883,7 @@ function renderJobCard(j, normUrl, appliedUrls) {
         <div class="card-header">
           <div class="card-avatar" style="${avatarStyle(j.company)}">${initials(j.company)}</div>
           <div class="card-main">
-            <div class="card-title">${j.title}</div>
+            <div class="card-title">${j.title} ${avoidBadge(j.company)}</div>
             <div class="card-company">${j.company}${j.location ? ' · ' + j.location : ''}</div>
           </div>
           <div class="card-badges" style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">

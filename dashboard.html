@@ -244,6 +244,7 @@ body[data-theme="dark"] .company-history { color: #c4b5fd; background: #2e1065; 
 .badge-offer { background: #fef3c7; color: #b45309; }
 .badge-ghosted { background: #f1f5f9; color: #475569; }
 .badge-archived { background: #f1f5f9; color: #94a3b8; }
+.badge-avoid { display:inline-block;margin-left:4px;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:600;background:#fee2e2;color:#991b1b;vertical-align:middle;cursor:help; }
 .badge-stale { display:inline-block;margin-left:4px;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:600;background:#fef3c7;color:#92400e;vertical-align:middle; }
 .alert-strip { border-radius:6px;padding:7px 10px;font-size:12px;margin-bottom:10px; }
 .alert-strip.alert-yellow { background:#fef3c7;border:1px solid #fcd34d;color:#92400e; }
@@ -1172,7 +1173,7 @@ body[data-theme="dark"] #themePickerLabel { color:#64748b; }
   <div class="topbar">
     <div class="topbar-brand"><span>💼</span> JobTracker</div>
     <div class="topbar-search" id="trackerSearch">
-      <input type="text" id="searchInput" placeholder="Search… try status:interview tag:go -company:acme" title="Filters: status: tag: company: title: loc: type: method: label: has:interview|deadline|followup|recruiter|email|jd|offer|qa|notes  salary>2500  older:14 newer:7  is:overdue (no reply past your usual wait)  — prefix with - to exclude, &quot;quotes&quot; for phrases">
+      <input type="text" id="searchInput" placeholder="Search… try status:interview tag:go -company:acme" title="Filters: status: tag: company: title: loc: type: method: label: has:interview|deadline|followup|recruiter|email|jd|offer|qa|notes  salary>2500  older:14 newer:7  is:overdue (no reply past your usual wait)  is:avoid (companies you marked to avoid)  — prefix with - to exclude, &quot;quotes&quot; for phrases">
     </div>
     <div class="topbar-actions">
       <button class="tb-btn" id="globalSearchBtn" title="Global search (Ctrl+K)">🔍</button>

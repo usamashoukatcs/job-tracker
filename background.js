@@ -541,6 +541,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         reply({ notes: r.companyNotes || {} });
         break;
       }
+      case 'GET_AVOID_LIST': {
+        const r = await chrome.storage.local.get('avoidCompanies');
+        reply({ avoid: r.avoidCompanies || {} });
+        break;
+      }
+      case 'SET_AVOID': {
+        const r = await chrome.storage.local.get('avoidCompanies');
+        const avoid = r.avoidCompanies || {};
+        if (msg.avoid && msg.key) {
+          avoid[msg.key] = { name: msg.name || avoid[msg.key]?.name || msg.key, reason: (msg.reason || '').slice(0, 200), added: avoid[msg.key]?.added || new Date().toISOString() };
+        } else {
+          delete avoid[msg.key];
+        }
+        await chrome.storage.local.set({ avoidCompanies: avoid });
+        reply({ avoid });
+        break;
+      }
       case 'GET_EMAIL_TEMPLATES': {
         const r = await chrome.storage.local.get('emailTemplates');
         reply({ templates: r.emailTemplates || {} });

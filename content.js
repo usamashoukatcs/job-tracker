@@ -481,5 +481,65 @@ function setupGmailTracking() {
   gmailObserver.observe(document.body, { childList: true, subtree: true });
 }
 
+function companyKey(name) {
+  return (name || '').toLowerCase()
+    .replace(/\b(inc|llc|ltd|limited|gmbh|ag|bv|sa|srl|corp|corporation|co|plc)\b\.?/g, '')
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+function showAvoidBanner(company, entry) {
+  document.getElementById('jt-avoid')?.remove();
+  const t = document.createElement('div');
+  t.id = 'jt-avoid';
+  t.style.cssText = `
+    position:fixed;top:16px;right:16px;max-width:360px;
+    background:#991b1b;color:#fff;padding:12px 16px;border-radius:10px;
+    box-shadow:0 4px 20px rgba(0,0,0,.25);z-index:2147483647;
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:13px;
+    display:flex;gap:10px;align-items:flex-start;animation:jt-slide .3s ease;
+  `;
+  const icon = document.createElement('span');
+  icon.style.fontSize = '20px';
+  icon.textContent = '⛔';
+  const text = document.createElement('div');
+  const head = document.createElement('div');
+  head.style.fontWeight = '700';
+  head.textContent = `You marked ${entry.name || company} to avoid`;
+  text.appendChild(head);
+  if (entry.reason) {
+    const why = document.createElement('div');
+    why.style.cssText = 'opacity:.9;margin-top:2px';
+    why.textContent = entry.reason;
+    text.appendChild(why);
+  }
+  const close = document.createElement('button');
+  close.textContent = '✕';
+  close.title = 'Dismiss';
+  close.style.cssText = 'background:none;border:none;color:#fff;cursor:pointer;font-size:14px;padding:0 0 0 6px';
+  close.addEventListener('click', () => t.remove());
+  t.append(icon, text, close);
+  document.body.appendChild(t);
+}
+
+let avoidCheckedFor = '';
+
+async function checkAvoidedCompany() {
+  if (!isJobPage() || avoidCheckedFor === location.href) return;
+  const { company } = extractJobInfo();
+  const key = companyKey(company);
+  if (!key) return;
+  avoidCheckedFor = location.href;
+  const r = await chrome.storage.local.get('avoidCompanies');
+  const entry = (r.avoidCompanies || {})[key];
+  if (entry) showAvoidBanner(company, entry);
+  else document.getElementById('jt-avoid')?.remove();
+}
+
+function setupAvoidCheck() {
+  setTimeout(checkAvoidedCompany, 1500);
+  setInterval(checkAvoidedCompany, 2000);
+}
+
 setupTracking();
 setupGmailTracking();
+setupAvoidCheck();
