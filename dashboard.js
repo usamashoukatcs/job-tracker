@@ -3452,7 +3452,10 @@ document.addEventListener('DOMContentLoaded', () => {
     await reload();
   });
 
-  reload();
+  reload().then(() => {
+    const companyJob = new URLSearchParams(location.search).get('company');
+    if (companyJob) openCompanyModal(companyJob);
+  });
 });
 
 // ── Search settings (persisted to localStorage) ──────────────────────────────

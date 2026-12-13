@@ -487,59 +487,163 @@ function companyKey(name) {
     .replace(/[^a-z0-9]+/g, '');
 }
 
-function showAvoidBanner(company, entry) {
-  document.getElementById('jt-avoid')?.remove();
-  const t = document.createElement('div');
-  t.id = 'jt-avoid';
-  t.style.cssText = `
-    position:fixed;top:16px;right:16px;max-width:360px;
-    background:#991b1b;color:#fff;padding:12px 16px;border-radius:10px;
-    box-shadow:0 4px 20px rgba(0,0,0,.25);z-index:2147483647;
-    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:13px;
-    display:flex;gap:10px;align-items:flex-start;animation:jt-slide .3s ease;
-  `;
-  const icon = document.createElement('span');
-  icon.style.fontSize = '20px';
-  icon.textContent = '⛔';
-  const text = document.createElement('div');
-  const head = document.createElement('div');
-  head.style.fontWeight = '700';
-  head.textContent = `You marked ${entry.name || company} to avoid`;
-  text.appendChild(head);
-  if (entry.reason) {
-    const why = document.createElement('div');
-    why.style.cssText = 'opacity:.9;margin-top:2px';
-    why.textContent = entry.reason;
-    text.appendChild(why);
+function companyStack() {
+  let stack = document.getElementById('jt-company-stack');
+  if (!stack) {
+    stack = document.createElement('div');
+    stack.id = 'jt-company-stack';
+    stack.style.cssText = `
+      position:fixed;top:16px;right:16px;width:360px;max-width:calc(100vw - 32px);
+      display:flex;flex-direction:column;gap:8px;z-index:2147483647;
+      font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:13px;
+    `;
+    document.body.appendChild(stack);
   }
+  return stack;
+}
+
+function companyCard(id, background) {
+  document.getElementById(id)?.remove();
+  const card = document.createElement('div');
+  card.id = id;
+  card.style.cssText = `
+    background:${background};color:#fff;padding:12px 16px;border-radius:10px;
+    box-shadow:0 4px 20px rgba(0,0,0,.25);display:flex;gap:10px;align-items:flex-start;
+    animation:jt-slide .3s ease;line-height:1.4;
+  `;
   const close = document.createElement('button');
   close.textContent = '✕';
   close.title = 'Dismiss';
-  close.style.cssText = 'background:none;border:none;color:#fff;cursor:pointer;font-size:14px;padding:0 0 0 6px';
-  close.addEventListener('click', () => t.remove());
-  t.append(icon, text, close);
-  document.body.appendChild(t);
+  close.style.cssText = 'background:none;border:none;color:#fff;cursor:pointer;font-size:14px;padding:0 0 0 6px;margin-left:auto';
+  close.addEventListener('click', () => card.remove());
+  return { card, close };
 }
 
-let avoidCheckedFor = '';
+function textLine(text, style = '') {
+  const el = document.createElement('div');
+  el.style.cssText = style;
+  el.textContent = text;
+  return el;
+}
 
-async function checkAvoidedCompany() {
-  if (!isJobPage() || avoidCheckedFor === location.href) return;
+function showAvoidBanner(company, entry) {
+  const { card, close } = companyCard('jt-avoid', '#991b1b');
+  const icon = textLine('⛔', 'font-size:20px');
+  const text = document.createElement('div');
+  text.appendChild(textLine(`You marked ${entry.name || company} to avoid`, 'font-weight:700'));
+  if (entry.reason) text.appendChild(textLine(entry.reason, 'opacity:.9;margin-top:2px'));
+  card.append(icon, text, close);
+  companyStack().prepend(card);
+}
+
+const HISTORY_STATUS = { applied: 'Applied', interview: 'Interviewing', offer: 'Offer', rejected: 'Rejected', ghosted: 'No reply', archived: 'Archived' };
+const DAY_MS = 86400000;
+
+function sameJobUrl(a, b) {
+  const norm = u => (u || '').split('#')[0].split('?')[0].replace(/\/$/, '').toLowerCase();
+  const id = u => (u || '').match(/[?&]currentJobId=(\d+)/)?.[1] || (u || '').match(/\/jobs\/view\/(\d+)/)?.[1];
+  if (id(a) && id(b)) return id(a) === id(b);
+  return !!norm(a) && norm(a) === norm(b);
+}
+
+function companyHistory(jobs, key, url, reapplyMonths = 6, now = Date.now()) {
+  const mine = (jobs || []).filter(j => companyKey(j.company) === key)
+    .sort((a, b) => new Date(b.appliedDate) - new Date(a.appliedDate));
+  if (!mine.length) return null;
+  const statusOf = j => (j.status === 'archived' && j.archivedFrom) ? j.archivedFrom : j.status;
+  const rows = mine.map(j => ({
+    id: j.id,
+    title: j.title || 'Untitled role',
+    status: statusOf(j),
+    archived: j.status === 'archived',
+    applied: new Date(j.appliedDate).getTime() || 0,
+    interviewed: ['interview', 'offer'].includes(statusOf(j)) || (j.events || []).some(e => ['interview', 'round', 'offer'].includes(e.type))
+  }));
+  const isOpen = r => !r.archived && ['applied', 'interview', 'offer'].includes(r.status);
+  const open = rows.filter(isOpen);
+  const sameJob = rows.find((r, i) => sameJobUrl(mine[i].url, url)) || null;
+  const closedAt = mine
+    .filter(j => ['rejected', 'ghosted'].includes(statusOf(j)))
+    .map(j => new Date(j.statusUpdated || j.lastUpdated || j.appliedDate).getTime() || 0);
+  const lastClosed = closedAt.length && !open.length ? Math.max(...closedAt) : 0;
+  const waitUntil = lastClosed && reapplyMonths ? lastClosed + reapplyMonths * 30.44 * DAY_MS : 0;
+  return {
+    rows,
+    sameJob,
+    otherOpen: open.filter(r => r !== sameJob).length,
+    interviewed: rows.some(r => r.interviewed && !isOpen(r)),
+    tooSoon: waitUntil > now,
+    weeksSinceClosed: lastClosed ? Math.max(0, Math.floor((now - lastClosed) / (7 * DAY_MS))) : null,
+    reapplyMonths
+  };
+}
+
+function monthYear(ms) {
+  return new Date(ms).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+}
+
+function showCompanyHistory(company, h) {
+  const { card, close } = companyCard('jt-history', '#1e3a8a');
+  const icon = textLine(h.sameJob ? '⚠️' : '🗂', 'font-size:20px');
+  const text = document.createElement('div');
+  text.style.minWidth = '0';
+  const n = h.rows.length;
+  text.appendChild(textLine(h.sameJob
+    ? 'You already applied to this job'
+    : `You've applied to ${company} ${n === 1 ? 'once' : `${n} times`} before`, 'font-weight:700'));
+
+  const list = document.createElement('div');
+  list.style.cssText = 'margin-top:4px;display:flex;flex-direction:column;gap:2px';
+  const shown = h.sameJob ? [h.sameJob, ...h.rows.filter(r => r !== h.sameJob)] : h.rows;
+  shown.slice(0, 4).forEach(r => {
+    const label = `${HISTORY_STATUS[r.status] || r.status}${r.archived ? ' (archived)' : ''}`;
+    list.appendChild(textLine(`${r.title} — ${label} · ${monthYear(r.applied)}`,
+      'opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'));
+  });
+  if (n > 4) list.appendChild(textLine(`+ ${n - 4} more`, 'opacity:.7'));
+  text.appendChild(list);
+
+  const notes = [];
+  if (h.otherOpen) notes.push(`${h.otherOpen} ${h.sameJob ? 'other ' : ''}application${h.otherOpen === 1 ? '' : 's'} still in progress here — mention it, or ask the same recruiter.`);
+  if (h.tooSoon) notes.push(`The last one closed ${h.weeksSinceClosed === 0 ? 'this week' : `${h.weeksSinceClosed} week${h.weeksSinceClosed === 1 ? '' : 's'} ago`}. Your reapply wait is ${h.reapplyMonths} months.`);
+  if (h.interviewed) notes.push('You reached interviews here before — check your notes first.');
+  notes.forEach(note => text.appendChild(textLine(note, 'margin-top:6px;font-size:12px;color:#fde68a')));
+
+  const link = document.createElement('a');
+  link.textContent = 'Open in tracker →';
+  link.href = chrome.runtime.getURL(`dashboard.html?company=${encodeURIComponent((h.sameJob || h.rows[0]).id)}`);
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.style.cssText = 'display:inline-block;margin-top:6px;color:#bfdbfe;font-size:12px;text-decoration:underline';
+  text.appendChild(link);
+
+  card.append(icon, text, close);
+  companyStack().appendChild(card);
+}
+
+let companyCheckedFor = '';
+
+async function checkCompanyPage() {
+  if (!isJobPage() || companyCheckedFor === location.href) return;
   const { company } = extractJobInfo();
   const key = companyKey(company);
   if (!key) return;
-  avoidCheckedFor = location.href;
-  const r = await chrome.storage.local.get('avoidCompanies');
+  companyCheckedFor = location.href;
+  const r = await chrome.storage.local.get(['avoidCompanies', 'jobs', 'settings']);
   const entry = (r.avoidCompanies || {})[key];
   if (entry) showAvoidBanner(company, entry);
   else document.getElementById('jt-avoid')?.remove();
+  const months = r.settings?.reapplyAfterMonths ?? 6;
+  const history = companyHistory(r.jobs, key, location.href, months);
+  if (history) showCompanyHistory(company, history);
+  else document.getElementById('jt-history')?.remove();
 }
 
-function setupAvoidCheck() {
-  setTimeout(checkAvoidedCompany, 1500);
-  setInterval(checkAvoidedCompany, 2000);
+function setupCompanyCheck() {
+  setTimeout(checkCompanyPage, 1500);
+  setInterval(checkCompanyPage, 2000);
 }
 
 setupTracking();
 setupGmailTracking();
-setupAvoidCheck();
+setupCompanyCheck();
