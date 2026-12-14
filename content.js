@@ -481,12 +481,6 @@ function setupGmailTracking() {
   gmailObserver.observe(document.body, { childList: true, subtree: true });
 }
 
-function companyKey(name) {
-  return (name || '').toLowerCase()
-    .replace(/\b(inc|llc|ltd|limited|gmbh|ag|bv|sa|srl|corp|corporation|co|plc)\b\.?/g, '')
-    .replace(/[^a-z0-9]+/g, '');
-}
-
 function companyStack() {
   let stack = document.getElementById('jt-company-stack');
   if (!stack) {
@@ -519,6 +513,15 @@ function companyCard(id, background) {
   return { card, close };
 }
 
+const CARD_ORDER = { 'jt-avoid': 0, 'jt-history': 1, 'jt-skills': 2 };
+
+function placeCard(card) {
+  const stack = companyStack();
+  const order = CARD_ORDER[card.id] ?? 9;
+  const next = [...stack.children].find(el => (CARD_ORDER[el.id] ?? 9) > order);
+  stack.insertBefore(card, next || null);
+}
+
 function textLine(text, style = '') {
   const el = document.createElement('div');
   el.style.cssText = style;
@@ -533,7 +536,7 @@ function showAvoidBanner(company, entry) {
   text.appendChild(textLine(`You marked ${entry.name || company} to avoid`, 'font-weight:700'));
   if (entry.reason) text.appendChild(textLine(entry.reason, 'opacity:.9;margin-top:2px'));
   card.append(icon, text, close);
-  companyStack().prepend(card);
+  placeCard(card);
 }
 
 const HISTORY_STATUS = { applied: 'Applied', interview: 'Interviewing', offer: 'Offer', rejected: 'Rejected', ghosted: 'No reply', archived: 'Archived' };
@@ -618,7 +621,7 @@ function showCompanyHistory(company, h) {
   text.appendChild(link);
 
   card.append(icon, text, close);
-  companyStack().appendChild(card);
+  placeCard(card);
 }
 
 let companyCheckedFor = '';
@@ -639,9 +642,57 @@ async function checkCompanyPage() {
   else document.getElementById('jt-history')?.remove();
 }
 
+function jobDescriptionText() {
+  for (const sel of DESCRIPTION_SELECTORS) {
+    const text = document.querySelector(sel)?.innerText?.trim();
+    if (text && text.length > 200) return text.slice(0, 20000);
+  }
+  return '';
+}
+
+function showSkillMatch(report) {
+  const asked = report.matched.length + report.gaps.length;
+  const colour = report.coverage >= 70 ? '#166534' : report.coverage >= 40 ? '#92400e' : '#334155';
+  const { card, close } = companyCard('jt-skills', colour);
+  const icon = textLine('🎯', 'font-size:20px');
+  const text = document.createElement('div');
+  text.style.minWidth = '0';
+  text.appendChild(textLine(`You have ${report.matched.length} of the ${asked} skills this job mentions`, 'font-weight:700'));
+  if (report.matched.length) text.appendChild(textLine(`✓ ${report.matched.join(', ')}`, 'margin-top:4px;opacity:.95'));
+  if (report.gaps.length) {
+    text.appendChild(textLine(`Not in your skills: ${report.gaps.slice(0, 8).join(', ')}${report.gaps.length > 8 ? ` +${report.gaps.length - 8}` : ''}`, 'margin-top:2px;color:#fde68a'));
+  } else {
+    text.appendChild(textLine('You list every skill it mentions.', 'margin-top:2px;color:#bbf7d0'));
+  }
+  text.appendChild(textLine('Based on the skills in your tracker settings.', 'margin-top:6px;font-size:11px;opacity:.7'));
+  card.append(icon, text, close);
+  placeCard(card);
+}
+
+let skillsCheckedFor = '';
+let skillsTries = 0;
+
+async function checkSkillMatch() {
+  if (!isJobPage()) return;
+  if (skillsCheckedFor !== location.href) {
+    skillsCheckedFor = location.href;
+    skillsTries = 0;
+    document.getElementById('jt-skills')?.remove();
+  }
+  if (skillsTries < 0 || skillsTries >= 5) return;
+  skillsTries++;
+  const description = jobDescriptionText();
+  if (!description) return;
+  skillsTries = -1;
+  const r = await chrome.storage.local.get('settings');
+  const report = jobSkillReport(description, r.settings?.mySkills || []);
+  if (report && report.matched.length + report.gaps.length > 0) showSkillMatch(report);
+}
+
 function setupCompanyCheck() {
-  setTimeout(checkCompanyPage, 1500);
-  setInterval(checkCompanyPage, 2000);
+  const run = () => { checkCompanyPage(); checkSkillMatch(); };
+  setTimeout(run, 1500);
+  setInterval(run, 2000);
 }
 
 setupTracking();

@@ -358,12 +358,6 @@ function avoidBadge(name) {
   return `<span class="badge-avoid" title="${escHtml(a.reason ? `Avoid: ${a.reason}` : 'You marked this company to avoid')}">⛔ avoid</span>`;
 }
 
-function companyKey(name) {
-  return (name || '').toLowerCase()
-    .replace(/\b(inc|llc|ltd|limited|gmbh|ag|bv|sa|srl|corp|corporation|co|plc)\b\.?/g, '')
-    .replace(/[^a-z0-9]+/g, '');
-}
-
 function groupByCompany(jobs) {
   const map = new Map();
   for (const j of jobs) {
@@ -572,33 +566,6 @@ function salaryMeta(j) {
     ? `<div class="meta-item">💰 ${j.salary}</div>`
     : `<div class="meta-item" style="color:#dc2626;font-weight:600" title="≈ ${low.toLocaleString()}/month — below your floor of ${settings.minMonthlySalary.toLocaleString()}/month">⚠ 💰 ${j.salary}</div>`;
 }
-
-function skillMatch(jobDescription, skills) {
-  if (!jobDescription || !skills || !skills.length) return null;
-  const matched = [], missing = [];
-  for (const skill of skills) {
-    const esc = skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re  = new RegExp(`(^|[^A-Za-z0-9+#])${esc}(?![A-Za-z0-9+#])`, skill.length <= 3 ? '' : 'i');
-    (re.test(jobDescription) ? matched : missing).push(skill);
-  }
-  return { matched, missing, pct: Math.round(matched.length / skills.length * 100) };
-}
-
-// Common skills to look for in saved job descriptions, on top of settings.mySkills.
-const SKILL_VOCAB = [
-  'Go', 'Golang', 'Python', 'Java', 'Kotlin', 'Rust', 'C++', 'C#', 'Ruby', 'PHP', 'Scala', 'Elixir',
-  'JavaScript', 'TypeScript', 'Node.js', 'React', 'Vue', 'Angular', 'Svelte',
-  'SQL', 'PostgreSQL', 'MySQL', 'MongoDB', 'Redis', 'Elasticsearch', 'Cassandra', 'DynamoDB', 'ClickHouse',
-  'Kafka', 'RabbitMQ', 'NATS', 'gRPC', 'GraphQL', 'REST', 'Protobuf', 'WebSockets',
-  'Docker', 'Kubernetes', 'Helm', 'Terraform', 'Ansible', 'Linux', 'Bash',
-  'AWS', 'GCP', 'Azure', 'Lambda', 'S3',
-  'CI/CD', 'GitHub Actions', 'GitLab', 'Jenkins', 'ArgoCD',
-  'Prometheus', 'Grafana', 'OpenTelemetry', 'Datadog',
-  'Microservices', 'Distributed systems', 'Event-driven', 'TDD', 'DDD', 'Agile', 'Scrum',
-  'Machine learning', 'LLM', 'Spark', 'Airflow', 'Postgres', 'K8s', 'k8s',
-];
-// Alternate spellings counted under one name.
-const SKILL_ALIASES = { golang: 'Go', postgres: 'PostgreSQL', k8s: 'Kubernetes' };
 
 // For every skill (vocab + mine) mentioned in at least one saved job
 // description: how many jobs mention it, how many of those reached interview,
