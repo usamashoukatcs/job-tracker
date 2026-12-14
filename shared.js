@@ -33,6 +33,37 @@ function skillSpellings(skill) {
   return [...new Set(out)];
 }
 
+// Company name from an applicant-tracking-system link, e.g.
+// boards.greenhouse.io/acme/jobs/1 → "acme".
+function companyFromUrl(url) {
+  try {
+    const { hostname } = new URL(url);
+    let m;
+    // boards.greenhouse.io/COMPANY/jobs/123
+    m = url.match(/greenhouse\.io\/([^\/\?]+)/);
+    if (m) return m[1].replace(/-/g, ' ');
+    // jobs.lever.co/COMPANY/
+    m = url.match(/lever\.co\/([^\/\?]+)/);
+    if (m) return m[1].replace(/-/g, ' ');
+    // COMPANY.bamboohr.com
+    m = hostname.match(/^([^.]+)\.bamboohr\.com/);
+    if (m) return m[1].replace(/-/g, ' ');
+    // COMPANY.wd1.myworkdayjobs.com or COMPANY.workday.com
+    m = hostname.match(/^([^.]+)\.(wd\d+\.myworkday|workday)\.com/);
+    if (m) return m[1].replace(/-/g, ' ');
+    // careers.smartrecruiters.com/COMPANY/
+    m = url.match(/smartrecruiters\.com\/([^\/\?]+)/);
+    if (m) return m[1].replace(/-/g, ' ');
+    // jobs.jobvite.com/COMPANY/
+    m = url.match(/jobvite\.com\/([^\/\?]+)/);
+    if (m) return m[1].replace(/-/g, ' ');
+    // careers.COMPANY.com or jobs.COMPANY.com
+    m = hostname.match(/^(?:careers|jobs)\.([^.]+)\./);
+    if (m) return m[1].replace(/-/g, ' ');
+  } catch {}
+  return '';
+}
+
 // Common skills to look for in saved job descriptions, on top of settings.mySkills.
 const SKILL_VOCAB = [
   'Go', 'Golang', 'Python', 'Java', 'Kotlin', 'Rust', 'C++', 'C#', 'Ruby', 'PHP', 'Scala', 'Elixir',

@@ -57,35 +57,6 @@ function isJobPage() {
   return JOB_URL_PATTERNS.some(p => p.test(url));
 }
 
-function extractCompanyFromUrl(url) {
-  try {
-    const { hostname } = new URL(url);
-    let m;
-    // boards.greenhouse.io/COMPANY/jobs/123
-    m = url.match(/greenhouse\.io\/([^\/\?]+)/);
-    if (m) return m[1].replace(/-/g, ' ');
-    // jobs.lever.co/COMPANY/
-    m = url.match(/lever\.co\/([^\/\?]+)/);
-    if (m) return m[1].replace(/-/g, ' ');
-    // COMPANY.bamboohr.com
-    m = hostname.match(/^([^.]+)\.bamboohr\.com/);
-    if (m) return m[1].replace(/-/g, ' ');
-    // COMPANY.wd1.myworkdayjobs.com or COMPANY.workday.com
-    m = hostname.match(/^([^.]+)\.(wd\d+\.myworkday|workday)\.com/);
-    if (m) return m[1].replace(/-/g, ' ');
-    // careers.smartrecruiters.com/COMPANY/
-    m = url.match(/smartrecruiters\.com\/([^\/\?]+)/);
-    if (m) return m[1].replace(/-/g, ' ');
-    // jobs.jobvite.com/COMPANY/
-    m = url.match(/jobvite\.com\/([^\/\?]+)/);
-    if (m) return m[1].replace(/-/g, ' ');
-    // careers.COMPANY.com or jobs.COMPANY.com
-    m = hostname.match(/^(?:careers|jobs)\.([^.]+)\./);
-    if (m) return m[1].replace(/-/g, ' ');
-  } catch {}
-  return '';
-}
-
 const DESCRIPTION_SELECTORS = [
   // LinkedIn
   '.jobs-description__container',
@@ -140,7 +111,7 @@ function extractJobInfo() {
     const el = document.querySelector(sel);
     if (el && el.textContent.trim()) { company = el.textContent.trim(); break; }
   }
-  if (!company) company = extractCompanyFromUrl(window.location.href);
+  if (!company) company = companyFromUrl(window.location.href);
 
   return { title, company, url: window.location.href };
 }

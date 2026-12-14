@@ -1850,6 +1850,105 @@ function renderDuplicatesBtn() {
   document.getElementById('duplicatesCount').textContent = n ? `(${n})` : '';
 }
 
+const JOB_BOARD_NAMES = new Set(['linkedin', 'indeed', 'glassdoor', 'greenhouse', 'lever', 'workday', 'myworkdayjobs', 'smartrecruiters',
+  'jobvite', 'bamboohr', 'ziprecruiter', 'monster', 'stepstone', 'xing', 'wellfound', 'angellist', 'google', 'googlejobs',
+  'job', 'jobs', 'career', 'careers', 'apply', 'application', 'home', 'untitled', 'unknown']);
+
+// What is wrong with an application's basic details, if anything.
+function detailProblems(j) {
+  const problems = [];
+  const company = (j.company || '').trim();
+  const title = (j.title || '').trim();
+  if (!company || /^unknown company$/i.test(company) || JOB_BOARD_NAMES.has(companyKey(company))) problems.push('company');
+  if (!title || /^unknown position$/i.test(title) || JOB_BOARD_NAMES.has(companyKey(title))) problems.push('title');
+  if (!j.appliedDate || isNaN(new Date(j.appliedDate).getTime())) problems.push('date');
+  return problems;
+}
+
+function suggestedCompany(j) {
+  const name = companyFromUrl(j.url || '').trim();
+  if (!name || JOB_BOARD_NAMES.has(companyKey(name))) return '';
+  return name.replace(/\b\w/g, c => c.toUpperCase());
+}
+
+function renderFixDetailsBtn() {
+  const btn = document.getElementById('fixDetailsBtn');
+  if (!btn) return;
+  const n = allJobs.filter(j => detailProblems(j).length).length;
+  btn.style.display = n ? '' : 'none';
+  document.getElementById('fixDetailsCount').textContent = n ? `(${n})` : '';
+}
+
+function renderFixDetailsModal() {
+  const jobs = allJobs.filter(j => detailProblems(j).length);
+  const list = document.getElementById('fixDetailsList');
+  const field = 'width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box';
+  list.innerHTML = jobs.length ? jobs.map(j => {
+    const problems = detailProblems(j);
+    const bad = p => problems.includes(p);
+    const suggestion = bad('company') ? suggestedCompany(j) : '';
+    let host = '';
+    try { host = j.url ? new URL(j.url).hostname.replace(/^www\./, '') : ''; } catch {}
+    const date = bad('date') ? '' : new Date(j.appliedDate).toISOString().slice(0, 10);
+    return `
+    <div class="fix-row" data-fix-id="${escHtml(j.id)}" style="border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:10px">
+      <div style="font-size:11px;color:#94a3b8;margin-bottom:6px">
+        Missing: ${problems.map(p => ({ company: 'company', title: 'job title', date: 'applied date' }[p])).join(', ')} · ${escHtml(j.status)}
+        ${host ? ` · <a href="${escHtml(j.url)}" target="_blank" rel="noopener" style="color:#2563eb">${escHtml(host)}</a>` : ' · no link saved'}
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 140px auto;gap:8px;align-items:end">
+        <label style="font-size:11px;color:#64748b">Job title
+          <input data-fix-field="title" value="${bad('title') ? '' : escHtml(j.title)}" placeholder="${escHtml(j.title || 'Job title')}" style="${field}${bad('title') ? ';border-color:#f59e0b' : ''}">
+        </label>
+        <label style="font-size:11px;color:#64748b">Company
+          <input data-fix-field="company" value="${bad('company') ? escHtml(suggestion) : escHtml(j.company)}" placeholder="${escHtml(j.company || 'Company')}" style="${field}${bad('company') ? ';border-color:#f59e0b' : ''}">
+        </label>
+        <label style="font-size:11px;color:#64748b">Applied
+          <input type="date" data-fix-field="date" value="${date}" style="${field}${bad('date') ? ';border-color:#f59e0b' : ''}">
+        </label>
+        <button class="card-btn" data-fix-save="${escHtml(j.id)}" style="color:#2563eb;font-weight:600">Save</button>
+      </div>
+      ${suggestion ? `<div style="font-size:11px;color:#64748b;margin-top:4px">Company filled in from the posting link. Check it before saving.</div>` : ''}
+      <div data-fix-error style="font-size:12px;color:#dc2626;margin-top:4px"></div>
+    </div>`;
+  }).join('') : '<div style="text-align:center;color:#94a3b8;font-size:13px;padding:20px">Every application has a title, company and date 🎉</div>';
+}
+
+async function saveFixedDetails(row) {
+  const job = allJobs.find(j => j.id === row.dataset.fixId);
+  if (!job) return;
+  const value = name => row.querySelector(`[data-fix-field="${name}"]`).value.trim();
+  const updates = {};
+  const title = value('title'), company = value('company'), date = value('date');
+  if (title) updates.title = title;
+  if (company) updates.company = company;
+  if (date) {
+    const old = new Date(job.appliedDate);
+    const keepTime = isNaN(old.getTime()) ? 'T12:00:00' : old.toISOString().slice(10);
+    updates.appliedDate = new Date(date + keepTime).toISOString();
+  }
+  const still = detailProblems({ ...job, ...updates });
+  const errorEl = row.querySelector('[data-fix-error]');
+  if (still.length) {
+    errorEl.textContent = `Still missing a real ${still.map(p => ({ company: 'company', title: 'job title', date: 'applied date' }[p])).join(' and ')}.`;
+    return;
+  }
+  const saved = await send('UPDATE_JOB', { id: job.id, updates });
+  if (!saved?.job) { errorEl.textContent = 'Could not save. Try again.'; return; }
+  await reload();
+  renderFixDetailsModal();
+  showToast(`Saved ${escHtml(updates.title || job.title)} at ${escHtml(updates.company || job.company)}`, 'success');
+}
+
+function openFixDetailsModal() {
+  renderFixDetailsModal();
+  document.getElementById('fixDetailsModal').style.display = 'flex';
+}
+
+function closeFixDetailsModal() {
+  document.getElementById('fixDetailsModal').style.display = 'none';
+}
+
 function renderDupesModal() {
   const groups = findDuplicateGroups(allJobs);
   const list = document.getElementById('dupesList');
@@ -2503,6 +2602,7 @@ async function reload() {
   renderStats();
   renderFollowUps();
   renderInterviewSoon();
+  renderFixDetailsBtn();
   if (viewMode === 'kanban') renderKanban(); else renderJobs();
 }
 
@@ -2543,6 +2643,14 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('checkPostingsBtn').addEventListener('click', checkAllPostings);
   document.getElementById('weeklyRecapBtn').addEventListener('click', copyWeeklyRecap);
   document.getElementById('duplicatesBtn').addEventListener('click', openDupesModal);
+  document.getElementById('fixDetailsBtn').addEventListener('click', openFixDetailsModal);
+  document.getElementById('closeFixDetailsBtn').addEventListener('click', closeFixDetailsModal);
+  document.getElementById('closeFixDetailsFooterBtn').addEventListener('click', closeFixDetailsModal);
+  document.getElementById('fixDetailsModal').addEventListener('click', e => {
+    if (e.target === e.currentTarget) { closeFixDetailsModal(); return; }
+    const btn = e.target.closest('[data-fix-save]');
+    if (btn) saveFixedDetails(btn.closest('.fix-row'));
+  });
   document.getElementById('closeCompanyBtn').addEventListener('click', closeCompanyModal);
   document.getElementById('closeCompanyFooterBtn').addEventListener('click', closeCompanyModal);
   document.getElementById('companyModal').addEventListener('click', e => { if (e.target === e.currentTarget) closeCompanyModal(); });
